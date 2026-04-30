@@ -189,7 +189,35 @@ export function evaluateReminders(
   // Sort by minutes until due (most urgent first)
   reminders.sort((a, b) => a.minutesUntilDue - b.minutesUntilDue);
 
-  return reminders;
+  // Deduplicate: keep only the best (closest) threshold per task+date+source
+  return deduplicateRemindersByTaskAndSource(reminders);
+}
+
+/**
+ * Removes duplicate reminders from the same task+source+date, keeping only
+ * the one with the smallest threshold (most precise/closest to when it's due).
+ */
+export function deduplicateRemindersByTaskAndSource(
+  reminders: Reminder[]
+): Reminder[] {
+  const bestReminders = new Map<string, Reminder>();
+
+  for (const reminder of reminders) {
+    const date =
+      reminder.reminderSource === 'scheduled'
+        ? reminder.task.scheduledDate
+        : reminder.task.dueDate;
+
+    const taskKey = `${reminder.task.filePath}:${reminder.task.lineNumber}`;
+    const groupKey = `${taskKey}:${date}:${reminder.reminderSource}:${reminder.reminderType}`;
+
+    const existing = bestReminders.get(groupKey);
+    if (!existing || reminder.thresholdMinutes < existing.thresholdMinutes) {
+      bestReminders.set(groupKey, reminder);
+    }
+  }
+
+  return [...bestReminders.values()];
 }
 
 /**

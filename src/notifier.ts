@@ -155,7 +155,7 @@ export function formatDigestMessage(
 
 /**
  * Formats all reminders into messages
- * Groups by type, source (due/scheduled), and date - sends separate messages for each group
+ * Each reminder is sent as a separate message (no batching)
  */
 export function formatAllReminders(reminders: Reminder[]): string[] {
   const messages: string[] = [];
@@ -170,23 +170,16 @@ export function formatAllReminders(reminders: Reminder[]): string[] {
       continue;
     }
 
-    // Group by source (due/scheduled) AND date within type
-    const bySourceAndDate = new Map<string, Reminder[]>();
-    for (const r of typeReminders) {
-      // Use the relevant date based on reminder source
-      const date = r.reminderSource === 'scheduled' 
-        ? (r.task.scheduledDate || 'unknown')
-        : (r.task.dueDate || 'unknown');
-      // Create a composite key: source + date
-      const key = `${r.reminderSource}:${date}`;
-      const existing = bySourceAndDate.get(key) || [];
-      existing.push(r);
-      bySourceAndDate.set(key, existing);
-    }
+    // Sort within each type so same-date reminders appear together
+    typeReminders.sort((a, b) => {
+      const dateA = a.reminderSource === 'scheduled' ? a.task.scheduledDate : a.task.dueDate;
+      const dateB = b.reminderSource === 'scheduled' ? b.task.scheduledDate : b.task.dueDate;
+      return (dateA || '').localeCompare(dateB || '');
+    });
 
-    // Format each source+date group as separate message
-    for (const groupReminders of bySourceAndDate.values()) {
-      messages.push(formatDigestMessage(groupReminders, type));
+    // Each reminder gets its own separate message
+    for (const reminder of typeReminders) {
+      messages.push(formatSingleReminder(reminder));
     }
   }
 

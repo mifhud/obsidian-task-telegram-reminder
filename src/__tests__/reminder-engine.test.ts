@@ -11,8 +11,9 @@ import {
   getReminderSummary,
   buildDueDateTime,
   formatMinutesDuration,
+  deduplicateRemindersByTaskAndSource,
 } from '../reminder-engine.js';
-import type { Task, SentLog, AppConfig } from '../types.js';
+import type { Task, SentLog, Reminder, AppConfig } from '../types.js';
 
 // Helper to create a mock task
 const createTask = (overrides: Partial<Task> = {}): Task => ({
@@ -333,5 +334,120 @@ describe('formatMinutesDuration', () => {
   it('should handle negative values (overdue)', () => {
     expect(formatMinutesDuration(-60)).toBe('1 hour');
     expect(formatMinutesDuration(-1440)).toBe('1 day');
+  });
+});
+
+const createReminder = (overrides: Partial<Reminder> = {}): Reminder => ({
+  task: createTask(),
+  reminderType: 'upcoming',
+  reminderSource: 'due',
+  minutesUntilDue: 1440,
+  thresholdMinutes: 1440,
+  key: 'test-key',
+  ...overrides,
+});
+
+describe('deduplicateRemindersByTaskAndSource', () => {
+  it('should keep only one reminder per task+source+date, preferring smallest threshold', () => {
+    const reminders = [
+      createReminder({ thresholdMinutes: 1440, minutesUntilDue: 60, key: 'k1' }),
+      createReminder({ thresholdMinutes: 60, minutesUntilDue: 60, key: 'k2' }),
+    ];
+
+    const result = deduplicateRemindersByTaskAndSource(reminders);
+
+    expect(result.length).toBe(1);
+    expect(result[0].thresholdMinutes).toBe(60);
+  });
+
+  it('should keep separate reminders for different sources', () => {
+    const reminders = [
+      createReminder({ reminderSource: 'due', thresholdMinutes: 1440, key: 'k1' }),
+      createReminder({ reminderSource: 'scheduled', thresholdMinutes: 60, key: 'k2' }),
+    ];
+
+    const result = deduplicateRemindersByTaskAndSource(reminders);
+
+    expect(result.length).toBe(2);
+  });
+
+  it('should keep separate reminders for different tasks', () => {
+    const reminders = [
+      createReminder({ thresholdMinutes: 1440, key: 'k1', task: createTask({ filePath: 'a.md', lineNumber: 1 }) }),
+      createReminder({ thresholdMinutes: 60, key: 'k2', task: createTask({ filePath: 'b.md', lineNumber: 1 }) }),
+    ];
+
+    const result = deduplicateRemindersByTaskAndSource(reminders);
+
+    expect(result.length).toBe(2);
+  });
+
+  it('should keep separate reminders for different reminderTypes', () => {
+    const reminders = [
+      createReminder({ reminderType: 'upcoming', thresholdMinutes: 1440, minutesUntilDue: 1500, key: 'k1' }),
+      createReminder({ reminderType: 'due-now', thresholdMinutes: 0, minutesUntilDue: 0, key: 'k2' }),
+    ];
+
+    const result = deduplicateRemindersByTaskAndSource(reminders);
+
+    expect(result.length).toBe(2);
+  });
+
+  it('should handle mixed due and scheduled reminders for same task', () => {
+    const taskBoth = createTask({
+      dueDate: '2026-03-31',
+      scheduledDate: '2026-03-31',
+      filePath: 'test.md',
+      lineNumber: 5,
+    });
+
+    const reminders = [
+      createReminder({
+        task: taskBoth,
+        reminderSource: 'due',
+        reminderType: 'upcoming',
+        thresholdMinutes: 1440,
+        minutesUntilDue: 1500,
+        key: 'k1',
+      }),
+      createReminder({
+        task: taskBoth,
+        reminderSource: 'due',
+        reminderType: 'upcoming',
+        thresholdMinutes: 60,
+        minutesUntilDue: 1500,
+        key: 'k2',
+      }),
+      createReminder({
+        task: taskBoth,
+        reminderSource: 'scheduled',
+        reminderType: 'upcoming',
+        thresholdMinutes: 1440,
+        minutesUntilDue: 1500,
+        key: 'k3',
+      }),
+      createReminder({
+        task: taskBoth,
+        reminderSource: 'scheduled',
+        reminderType: 'upcoming',
+        thresholdMinutes: 60,
+        minutesUntilDue: 1500,
+        key: 'k4',
+      }),
+    ];
+
+    const result = deduplicateRemindersByTaskAndSource(reminders);
+
+    expect(result.length).toBe(2);
+    const dueReminders = result.filter((r) => r.reminderSource === 'due');
+    const scheduledReminders = result.filter((r) => r.reminderSource === 'scheduled');
+    expect(dueReminders).toHaveLength(1);
+    expect(dueReminders[0].thresholdMinutes).toBe(60);
+    expect(scheduledReminders).toHaveLength(1);
+    expect(scheduledReminders[0].thresholdMinutes).toBe(60);
+  });
+
+  it('should return empty array for empty input', () => {
+    expect(deduplicateRemindersByTaskAndSource([])).toEqual([]);
   });
 });
